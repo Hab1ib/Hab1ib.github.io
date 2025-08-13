@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<title>Swap</title>
+<meta content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" name="viewport"/>
+<style>
+      html, body { height: 100%; margin: 0; }
+      /* Блокируем нежелательные жесты/выделение на всей странице */
+      html, body {
+        overflow: hidden;                 /* без прокрутки страницы */
+        overscroll-behavior: none;        /* отключить "перетяжку" на мобильных */
+        touch-action: none;               /* блокировать тач-жесты (зум/скролл/дабл-тап) */
+        -ms-touch-action: none;           /* IE/старый Edge */
+        user-select: none;                /* запрет выделения текста */
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;      /* запрет контекстного меню iOS по длительному тапу */
+      }
+
+      body {
+        display: flex; flex-direction: column; align-items: center;
+        justify-content: flex-start; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+        background: #fff;
+      }
+
+      .game-wrapper { width: min(60vmin, 480px); margin: 16px auto; }
+
+      .hud-bar {
+        width: 100%; display: flex; align-items: center; justify-content: space-between;
+        gap: 8px; margin-bottom: 8px;
+      }
+      #hud {
+        font-size: clamp(12px, 1.8vmin, 18px);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .hud-actions button {
+        appearance: none; border: 0; background: transparent; cursor: pointer;
+        font-size: clamp(16px, 2.4vmin, 22px); line-height: 1; padding: 4px 8px;
+      }
+      .hud-actions button:focus { outline: 2px solid #888; outline-offset: 2px; }
+
+      /* Холст масштабируется пропорционально контейнеру; жесты зума отключены выше */
+      #canvas { width: 100%; height: auto; display: block; image-rendering: pixelated; box-shadow: 0 0 15px darkgrey; }
+
+      #tip { font-size: clamp(11px, 1.6vmin, 18px); text-align: center; }
+
+      .action-btn {
+        text-decoration: none; color: inherit; opacity: 0.85; margin: 0 8px; font-size: clamp(11px, 1.6vmin, 16px);
+      }
+      .action-btn:hover { opacity: 1; }
+   
+      /* На всякий случай, запретим выделение для всех элементов */
+      * { -webkit-tap-highlight-color: transparent; }
+      a, button { user-select: none; -webkit-user-select: none; }
+      img { pointer-events: none; } /* запрет перетаскивания изображений */
+
+      /* Лёгкий оверлей, пока показываем рекламу / защищаем от даблклика */
+      #ad-overlay {
+        position: fixed; inset: 0; display: none;
+        background: rgba(0,0,0,0.35);
+        align-items: center; justify-content: center; z-index: 9999;
+        backdrop-filter: blur(2px);
+        color: #fff; font-size: 18px;
+      }
+    </style>
+<style>
+/* === Mobile Controls (Joystick + Space Button) === */
+#mobile-controls {
+  position: fixed;
+  inset: 0;
+  pointer-events: none; /* let only inner elements capture */
+  z-index: 999;
+}
+
+.joy-wrap {
+  position: absolute;
+  left: env(safe-area-inset-left, 0);
+  bottom: calc(12px + env(safe-area-inset-bottom, 0));
+  width: clamp(120px, 26vmin, 200px);
+  height: clamp(120px, 26vmin, 200px);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.joystick {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(255,255,255,0.08), rgba(0,0,0,0.15));
+  border: 2px solid rgba(0,0,0,0.25);
+  box-shadow: inset 0 4px 14px rgba(0,0,0,0.25);
+  position: relative;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.stick {
+  position: absolute;
+  width: 40%;
+  height: 40%;
+  left: 30%;
+  top: 30%;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.4);
+  border: 2px solid rgba(0,0,0,0.35);
+  box-shadow: 0 6px 14px rgba(0,0,0,0.25);
+  transition: transform 60ms linear;
+}
+
+.space-wrap {
+  position: absolute;
+  right: env(safe-area-inset-right, 0);
+  bottom: calc(20px + env(safe-area-inset-bottom, 0));
+  pointer-events: none;
+}
+
+#space-btn {
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  min-width: clamp(96px, 20vmin, 160px);
+  min-height: clamp(48px, 10vmin, 72px);
+  padding: 10px 16px;
+  border-radius: 14px;
+  border: 2px solid rgba(0,0,0,0.25);
+  background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(228,228,228,0.9));
+  box-shadow: 0 6px 18px rgba(0,0,0,0.25);
+  font-size: clamp(14px, 3.6vmin, 20px);
+  font-weight: 700;
+}
+
+#space-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 3px 12px rgba(0,0,0,0.2);
+}
+
+/* Hide controls on large screens with mouse (optional) */
+@media (hover: hover) and (pointer: fine) {
+  #mobile-controls { display: none; }
+}
+</style></head>
+<body>
+<div id="loader" style="
+        position: fixed;
+        inset: 0;
+        background: #000;
+        color: white;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        flex-direction: column;
+        font-size: 20px;
+    ">
+<div id="loading-text">Загрузка...</div>
+<div id="progress" style="
+            margin-top: 20px;
+            width: 200px;
+            height: 10px;
+            background: #333;
+            position: relative;
+        ">
+<div id="progress-bar" style="
+                height: 100%;
+                width: 0%;
+                background: lime;
+                transition: width 0.2s;
+            "></div>
+</div>
+</div>
+<!-- Небольшой оверлей на момент показа рекламы -->
+<div id="ad-overlay">Показ рекламы…</div>
+<script>
+        let yaGamesSDK;
+        let userLang = 'en';
+        let isAdShowing = false;
+        let suppressNextPostLevelAd = false; // не показывать пост-рекламу, если только что пропускали через rewarded
+
+        async function loadAssets() {
+            // Список файлов для загрузки
+            const assets = [
+                "sprite.png",
+                "background.jpg",
+                "music.mp3"
+            ];
+
+            let loaded = 0;
+
+            for (let file of assets) {
+                await fetch(file) // Загружаем
+                    .then(r => r.blob()) // Превращаем в blob
+                    .then(() => {
+                        loaded++;
+                        updateProgress((loaded / assets.length) * 50); // первые 50% загрузки
+                    })
+                    .catch(err => console.warn(`Ошибка загрузки ${file}:`, err));
+            }
+        }
+
+        function updateProgress(percent) {
+            document.getElementById("progress-bar").style.width = percent + "%";
+        }
+
+        async function initYaGames() {
+            updateProgress(60); // начинаем вторую фазу
+
+            await YaGames.init().then(ysdk => {
+                yaGamesSDK = ysdk;
+                console.log("✅ YaGames SDK загружен");
+
+                // Определяем язык
+                userLang = ysdk.environment.i18n.lang || 'en';
+                console.log("🌍 Язык:", userLang);
+
+                // Сообщаем Yandex, что загрузка завершена
+                if (ysdk.features?.LoadingAPI?.ready) {
+                    ysdk.features.LoadingAPI.ready();
+                }
+
+                updateProgress(100);
+            });
+        }
+
+        async function startLoading() {
+            console.log("🚀 Начало загрузки...");
+
+            await loadAssets();       // 1. Загрузка ресурсов
+            await initYaGames();      // 2. SDK + язык
+
+            // 3. Запуск игры
+            setTimeout(() => {
+                document.getElementById('loader').style.display = "none";
+                startGame();
+            }, 300);
+        }
+
+        function startGame() {
+            console.log("🎮 Игра запущена!");
+        }
+
+        // Универсальный помощник: гарантирует, что SDK готов
+        async function ensureSDKReady() {
+            if (yaGamesSDK) return yaGamesSDK;
+            try {
+                yaGamesSDK = await YaGames.init();
+                return yaGamesSDK;
+            } catch (e) {
+                console.warn('Не удалось инициализировать YaGames SDK', e);
+                return null;
+            }
+        }
+
+        // Показываем rewarded-видео для пропуска уровня
+        async function showSkipAdAndThen(actionAfterReward) {
+            if (isAdShowing) return; // защита от даблклика
+            const overlay = document.getElementById('ad-overlay');
+
+            const ysdk = await ensureSDKReady();
+            if (!ysdk || !ysdk.adv) {
+                console.warn('SDK недоступен — пропускаем без рекламы');
+                actionAfterReward && actionAfterReward();
+                return;
+            }
+
+            try {
+                isAdShowing = true;
+                overlay.style.display = 'flex';
+
+                await ysdk.adv.showRewardedVideo({
+                    callbacks: {
+                        onOpen: () => console.log('Rewarded открыт'),
+                        onRewarded: () => {
+                            console.log('Rewarded просмотрен — выдаём награду');
+                            // подавим пост-рекламу один раз после принудительного пропуска
+                            suppressNextPostLevelAd = true;
+                            actionAfterReward && actionAfterReward();
+                        },
+                        onClose: () => {
+                            console.log('Rewarded закрыт');
+                        },
+                        onError: (e) => {
+                            console.warn('Ошибка rewarded', e);
+                        }
+                    }
+                });
+            } catch (e) {
+                console.warn('Не удалось показать rewarded, пробуем fullscreen', e);
+                // Попытка резервом показать полноэкранную рекламу (без награды)
+                try {
+                    await ysdk.adv.showFullscreenAdv({
+                        callbacks: {
+                            onOpen: () => console.log('Fullscreen открыт'),
+                            onClose: (wasShown) => {
+                                console.log('Fullscreen закрыт, wasShown=', wasShown);
+                                // После фуллскрина тоже позволим пропустить, чтобы не блокировать игрока
+                                suppressNextPostLevelAd = true; // и тут не показываем сразу вторую рекламу
+                                actionAfterReward && actionAfterReward();
+                            },
+                            onError: (err) => {
+                                console.warn('Ошибка fullscreen', err);
+                                actionAfterReward && actionAfterReward();
+                            }
+                        }
+                    });
+                } catch (e2) {
+                    console.warn('Fullscreen также недоступен', e2);
+                    actionAfterReward && actionAfterReward();
+                }
+            } finally {
+                isAdShowing = false;
+                overlay.style.display = 'none';
+            }
+        }
+
+        // Обычная пост-уровневая реклама (fullscreen)
+        async function showPostLevelAd() {
+            if (isAdShowing) return;
+            const overlay = document.getElementById('ad-overlay');
+
+            const ysdk = await ensureSDKReady();
+            if (!ysdk || !ysdk.adv) {
+                console.warn('SDK недоступен — пропускаем пост-рекламу');
+                return;
+            }
+
+            try {
+                isAdShowing = true;
+                overlay.style.display = 'flex';
+
+                await ysdk.adv.showFullscreenAdv({
+                    callbacks: {
+                        onOpen: () => console.log('Post-level fullscreen открыт'),
+                        onClose: (wasShown) => {
+                            console.log('Post-level fullscreen закрыт, wasShown=', wasShown);
+                        },
+                        onError: (err) => {
+                            console.warn('Ошибка post-level fullscreen', err);
+                        }
+                    }
+                });
+            } catch (e) {
+                console.warn('Не удалось показать post-level fullscreen', e);
+            } finally {
+                isAdShowing = false;
+                overlay.style.display = 'none';
+            }
+        }
+
+        // Запуск после полной загрузки страницы
+        window.addEventListener("load", startLoading);
+    </script>
+<script src="https://yandex.ru/games/sdk/v2"></script>
+<!-- Фоновая музыка: запускается только по клику пользователя -->
+<audio id="music" loop="" preload="auto" src="music.mp3"></audio>
+<div class="game-wrapper">
+<!-- ВЕРХ: уровень/смерти слева и кнопка звука справа -->
+<div class="hud-bar">
+<span id="hud"></span>
+<span class="hud-actions">
+<button aria-label="Переключить звук" id="mute" title="Звук">🔇</button>
+</span>
+</div>
+<!-- ХОЛСТ 640×640 остаётся базовым -->
+<canvas height="540" id="canvas" width="540"></canvas>
+<!-- Кнопки действий под игрой -->
+<div style="display: flex; justify-content: space-between; margin-top: 8px;">
+<a class="action-btn" href="#" id="reset"><em>Сбросить ⟳</em></a>
+<a class="action-btn" href="#" id="skip"><em>Пропустить (реклама) »</em></a>
+</div>
+<div style="text-align:center; margin-top: 6px;">
+<span id="tip"></span>
+</div>
+</div>
+<div aria-hidden="false" id="mobile-controls">
+<div class="joy-wrap">
+<div aria-label="Джойстик управления" class="joystick" id="joystick">
+<div class="stick" id="stick"></div>
+</div>
+</div>
+<div class="space-wrap">
+<button aria-label="Кнопка пробел" id="space-btn">Пробел</button>
+</div>
+</div>
+
+<!-- Скрипты игры (порядок сохранён) -->
+<script src="js/tile.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/levels.js"></script>
+<script src="js/player.js"></script>
+<script src="js/world.js"></script>
+<script src="js/draw.js"></script>
+<script src="js/keypress-1.0.8.min.js"></script>
+<script src="js/input.js"></script>
+<script>
+      // ---- ЖЕСТКИЕ ОГРАНИЧЕНИЯ ВВОДА (для площадки) ----
+      // Запрет контекстного меню, выделения, перетаскивания
+      document.addEventListener('contextmenu', e => e.preventDefault());
+      document.addEventListener('selectstart', e => e.preventDefault());
+      document.addEventListener('dragstart', e => e.preventDefault());
+
+      // Запрет колесика зума над холстом и странице
+      const preventPassive = { passive: false };
+      window.addEventListener('wheel', e => { e.preventDefault(); }, preventPassive);
+
+      // Блокировка жестов Safari (pinch-zoom)
+      ['gesturestart','gesturechange','gestureend'].forEach(type => {
+        window.addEventListener(type, e => e.preventDefault());
+      });
+
+      // Запрет скролла/перетаскивания на тач
+      window.addEventListener('touchmove', e => { e.preventDefault(); }, preventPassive);
+
+      // Блокируем горячие клавиши зума браузера, чтобы игрок случайно не увеличил страницу
+      window.addEventListener('keydown', function(e) {
+        if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '-' || e.key === '=' || e.key === '0')) {
+          e.preventDefault();
+        }
+      });
+
+      // Безопасный парсер стартового уровня: учитываем только ?level= или #level=
+      function getStartLevel() {
+        var level = 1;
+        try {
+          var m1 = location.search.match(/[?&]level=(\d+)/i);
+          var m2 = location.hash.match(/level=(\d+)/i);
+          if (m1 && m1[1]) level = parseInt(m1[1], 10);
+          else if (m2 && m2[1]) level = parseInt(m2[1], 10);
+        } catch (e) {}
+        if (!Number.isFinite(level) || level < 1) level = 1;
+        return level;
+      }
+
+      function setMuteIconByState(audioEl, btnEl) {
+        if (!audioEl || !btnEl) return;
+        btnEl.textContent = audioEl.paused ? "🔇" : "🔊";
+      }
+
+      window.onload = function () {
+        var level = getStartLevel();
+        // Индексация уровней в коде с нуля
+        world.init(level - 1, "canvas", "hud", "tip");
+
+        // --- Декоратор победы: после успешного завершения уровня показываем fullscreen-рекламу ---
+        (function decorateVictoryForPostAd(){
+          if (!world || !world.victory) return;
+          var originalVictory = world.victory;
+          world.victory = function () {
+            // вызываем оригинальную логику победы
+            try { originalVictory.apply(world, arguments); } catch(e) { console.warn('originalVictory error', e); }
+            // показываем рекламу, если не подавлена (после rewarded-пропуска)
+            if (suppressNextPostLevelAd) {
+              suppressNextPostLevelAd = false; // только один раз подавляем
+            } else {
+              showPostLevelAd();
+            }
+          };
+        })();
+
+        // Кнопки
+        document.getElementById("reset").onclick = function (e) {
+          e.preventDefault();
+          world.resetLevel();
+        };
+
+        // ⬇️ Логика "ПРОПУСТИТЬ": показываем rewarded и только после награды — victory
+        document.getElementById("skip").onclick = function (e) {
+          e.preventDefault();
+          showSkipAdAndThen(function () {
+            // Награда за просмотр — пропуск уровня
+            try { world.victory(); } catch (_) {}
+          });
+        };
+
+        // Звук
+        var music = document.getElementById("music");
+        var muteBtn = document.getElementById("mute");
+        setMuteIconByState(music, muteBtn);
+
+        muteBtn.onclick = function (e) {
+          e.preventDefault();
+          if (music.paused) {
+            var p = music.play();
+            if (p && typeof p.then === "function") {
+              p.then(function () { setMuteIconByState(music, muteBtn); })
+               .catch(function () { /* браузер мог запретить — оставим off */ });
+            } else {
+              setMuteIconByState(music, muteBtn);
+            }
+          } else {
+            music.pause();
+            setMuteIconByState(music, muteBtn);
+          }
+        };
+      };
+    </script>
+<script>
+// === Mobile Controls Logic ===
+// Dispatch synthetic keyboard events to reuse existing input system
+(function(){
+  const joy = document.getElementById('joystick');
+  const stick = document.getElementById('stick');
+  const spaceBtn = document.getElementById('space-btn');
+  const canvas = document.getElementById('canvas');
+
+  if (!joy || !stick || !spaceBtn) return;
+
+  // --- keyboard synth (как в твоём файле) ---
+  function mapKey(code) {
+    if (code === ' ') return { key: 'Space', code: 'Space', keyCode: 32 };
+    const arrows = { ArrowLeft:37, ArrowUp:38, ArrowRight:39, ArrowDown:40 };
+    if (arrows[code]) return { key: code, code, keyCode: arrows[code] };
+    return { key: code, code, keyCode: 0 };
+  }
+  function dispatchEverywhere(ev) {
+    document.dispatchEvent(ev);
+    window.dispatchEvent(ev);
+    if (canvas) canvas.dispatchEvent(ev);
+  }
+  function sendKey(code, type){
+    const m = mapKey(code);
+    let ev;
+    try {
+      ev = new KeyboardEvent(type, { key:m.key, code:m.code, bubbles:true, cancelable:true, repeat:false });
+      Object.defineProperty(ev,'keyCode',{get:()=>m.keyCode});
+      Object.defineProperty(ev,'which',{get:()=>m.keyCode});
+    } catch (_) {
+      ev = document.createEvent('Event');
+      ev.initEvent(type, true, true);
+      ev.key=m.key; ev.code=m.code; ev.keyCode=m.keyCode; ev.which=m.keyCode;
+    }
+    dispatchEverywhere(ev);
+    if (type==='keydown' && m.keyCode===32){
+      let kp;
+      try {
+        kp = new KeyboardEvent('keypress', { key:' ', code:'Space', bubbles:true, cancelable:true });
+        Object.defineProperty(kp,'keyCode',{get:()=>32});
+        Object.defineProperty(kp,'which',{get:()=>32});
+      } catch(_){
+        kp = document.createEvent('Event');
+        kp.initEvent('keypress', true, true);
+        kp.key=' '; kp.code='Space'; kp.keyCode=32; kp.which=32;
+      }
+      dispatchEverywhere(kp);
+    }
+  }
+
+  // === ПРОБЕЛ (оставляем как есть) ===
+  let spaceHeld = false;
+  function spaceDown(){ if (!spaceHeld){ spaceHeld = true; if (canvas?.focus) canvas.focus(); sendKey(' ', 'keydown'); } }
+  function spaceUp(){ if (spaceHeld){ spaceHeld = false; sendKey(' ', 'keyup'); } }
+  spaceBtn.addEventListener('pointerdown', e => { e.preventDefault(); spaceDown(); });
+  spaceBtn.addEventListener('pointerup',   e => { e.preventDefault(); spaceUp(); });
+  spaceBtn.addEventListener('pointerleave',e => { e.preventDefault(); spaceUp(); });
+  spaceBtn.addEventListener('pointercancel', e => { e.preventDefault(); spaceUp(); });
+  window.addEventListener('keydown', e => { if (e.code === 'Space') e.preventDefault(); }, {capture:true});
+
+  // === ДЖОЙСТИК → стрелки ===
+  const rect = () => joy.getBoundingClientRect();
+  const joyRadius = () => Math.min(joy.clientWidth, joy.clientHeight) * 0.5;
+  const stickRadius = () => stick.clientWidth * 0.5;
+  const DEADZONE = 0.12;        // 12% радиуса — можно увеличить/уменьшить
+  const PRESS_ZONE = 0.25;       // с какого смещения «нажимаем» стрелку
+  const active = new Set();      // какие стрелки сейчас «зажаты»
+  let dragging = false;
+
+  function press(code){
+    if (!active.has(code)){
+      active.add(code);
+      sendKey(code,'keydown');
+    }
+  }
+  function release(code){
+    if (active.has(code)){
+      active.delete(code);
+      sendKey(code,'keyup');
+    }
+  }
+  function releaseAll(){
+    for (const code of Array.from(active)) release(code);
+  }
+
+  function updateStickVisual(dx, dy){
+    // смещение «шляпки» в пределах круга
+    const R = joyRadius() - stickRadius();
+    // ограничим длину вектора
+    const len = Math.hypot(dx, dy);
+    let ux = dx, uy = dy;
+    if (len > 1e-6){
+      const k = Math.min(1, len) * R;
+      ux = (dx/len) * k;
+      uy = (dy/len) * k;
+    } else { ux = 0; uy = 0; }
+    // центр у нас по CSS left:30%/top:30% (т.е. stick центр по умолчанию)
+    stick.style.transform = `translate(${ux}px, ${uy}px)`;
+  }
+
+  function handleVector(nx, ny){
+    // nx, ny — нормализованные [-1..1] относительно центра
+    const mag = Math.hypot(nx, ny);
+    // визуал
+    updateStickVisual(nx, ny);
+
+    // мёртвая зона
+    if (mag < DEADZONE){
+      releaseAll();
+      return;
+    }
+
+    // определяем направления с учётом порога PRESS_ZONE
+    // отдельно по осям, чтобы поддержать диагонали
+    if (nx <= -PRESS_ZONE) press('ArrowLeft'); else release('ArrowLeft');
+    if (nx >=  PRESS_ZONE) press('ArrowRight'); else release('ArrowRight');
+    if (ny <= -PRESS_ZONE) press('ArrowUp');    else release('ArrowUp');
+    if (ny >=  PRESS_ZONE) press('ArrowDown');  else release('ArrowDown');
+  }
+
+  function pointerToNorm(e){
+    const r = rect();
+    const cx = r.left + r.width/2;
+    const cy = r.top  + r.height/2;
+    const x = (e.clientX ?? (e.touches?.[0]?.clientX || 0)) - cx;
+    const y = (e.clientY ?? (e.touches?.[0]?.clientY || 0)) - cy;
+    const R = joyRadius();
+    // нормализация к [-1..1]
+    return { nx: x / R, ny: y / R };
+  }
+
+  joy.addEventListener('pointerdown', (e)=>{
+    e.preventDefault();
+    dragging = true;
+    joy.setPointerCapture(e.pointerId);
+    if (canvas?.focus) canvas.focus();
+    const {nx, ny} = pointerToNorm(e);
+    handleVector(nx, ny);
+  });
+
+  joy.addEventListener('pointermove', (e)=>{
+    if (!dragging) return;
+    e.preventDefault();
+    const {nx, ny} = pointerToNorm(e);
+    handleVector(nx, ny);
+  });
+
+  function endDrag(e){
+    if (!dragging) return;
+    e && e.preventDefault();
+    dragging = false;
+    try { joy.releasePointerCapture(e.pointerId); } catch(_) {}
+    releaseAll();
+    stick.style.transform = 'translate(0px, 0px)'; // вернуть в центр
+  }
+
+  joy.addEventListener('pointerup', endDrag);
+  joy.addEventListener('pointercancel', endDrag);
+  joy.addEventListener('pointerleave', endDrag);
+})();
+</script></body>
+</html>
